@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>для тебя</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#d9c6ff;font-family:ui-monospace,Menlo,Consolas,monospace}
+body{display:flex;flex-direction:column;overflow:hidden}
+h1{font:300 24px system-ui,sans-serif;text-align:center;margin:24px 0 0;letter-spacing:2px}
+canvas{flex:1;width:100%;min-height:0;touch-action:none}
+</style>
+</head>
+<body>
+<h1>для тебя:</h1>
+<canvas id="c" aria-label="Распускающийся цветок из слов"></canvas>
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+
+const WORD = 'для*тебя:';   // ← здесь можно написать свой текст
+const c = document.getElementById('c'), x = c.getContext('2d');
+let W, H, start = performance.now(), turn = 0, lastX = null;
+
+function resize(){
+  const d = devicePixelRatio || 1;
+  W = c.clientWidth; H = c.clientHeight;
+  c.width = W*d; c.height = H*d;
+  x.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize', resize); resize();
+c.onpointerdown = e => lastX = e.clientX;
+c.onpointermove = e => { if(lastX!==null){ turn += (e.clientX-lastX)*.01; lastX = e.clientX; } };
+c.onpointerup = c.onpointercancel = () => lastX = null;
+c.ondblclick = () => start = performance.now();   // двойной тап: заново
+
+// все части пиона: f(s, v, раскрытие) → точка
+const parts = [];
+function petals(n, R, max, wide, lift, group, off){
+  for(let i=0;i<n;i++){
+    const a0 = off + i*(n<10 ? 6.283/n : 2.39996);
+    const j = Math.sin(i*7.3);
+    parts.push({group, i, f:(s,v,b)=>{
+      const th = s*max*(.65+.35*b)*(1+.09*j) - .06*s*s*v*v;
+      const a = a0 + v*wide*Math.sin(Math.PI*(.1+s*.7));
+      const r = R*(1+.08*j + .07*s*s*s*Math.sin(v*10+i));
+      return [r*Math.sin(th)*Math.cos(a), lift - r*Math.cos(th), r*Math.sin(th)*Math.sin(a)];
+    }});
+  }
+}
+petals(7, .95, 1.75, .62, .12, 0, .3);   // внешние
+petals(11, .78, 2.15, .55, .08, 1, 0);   // средние
+petals(22, .55, 2.55, .6, .06, 2, 1);    // серединка
+
+parts.push({group:4, i:0, f:(s,v)=>{      // стебель
+  const r=.035, a=v*3.14;
+  return [r*Math.cos(a) + .12*Math.sin(s*2.6), -.75 - s*2.35, r*Math.sin(a)];
+}});
+
+// листья: высота, направление, длина, подъём
+[[-1.25,3.2,1.2,1.15],[-1.7,.1,1.25,.55],[-1.9,3.0,1.35,.8],
+ [-1.55,.5,.85,.2],[-2.1,-.25,1.2,.65],[-2.2,3.5,.8,.3]].forEach(([y,az,len,el],i)=>{
+  parts.push({group:3, i, f:(s,v)=>{
+    const out = len*s*Math.cos(el), w = .17*len*v*Math.sin(Math.PI*Math.pow(s,.8));
+    return [out*Math.cos(az) - w*Math.sin(az)*.5 + .06,
+            y + len*s*Math.sin(el) - .35*s*s + w*.85 - .05*Math.abs(v),
+            out*Math.sin(az) + w*Math.cos(az)*.5];
+  }});
+});
+
+// букет: головки [x, y, z]; стебли сходятся в одной точке
+{
+  const base = parts.splice(0, parts.length);
+  const heads = base.filter(q=>q.group<3), leaves = base.filter(q=>q.group===3);
+  [[0,.45,-.3],[-1,.05,0],[1,.1,-.05],[-.5,-.4,.6],[.52,-.48,.55]].forEach(([hx,hy,hz],k)=>{
+    const tilt = hx*.35, c=Math.cos(tilt), sn=Math.sin(tilt);
+    heads.forEach(q=>parts.push({group:q.group, i:q.i, f:(s,v,b)=>{
+      const p = q.f(s, v, b).map(n=>n*.62);
+      return [hx + p[0]*c + p[1]*sn, hy - p[0]*sn + p[1]*c, hz + p[2]];
+    }}));
+    parts.push({group:4, i:k, f:(s,v)=>{      // стебель к головке
+      const r=.03, a=v*3.14, t=1-s;
+      return [hx*t*t + r*Math.cos(a) + (k-2)*.07*s*s, (hy-.5)*t - 3.1*s, hz*t + r*Math.sin(a)];
+    }});
+  });
+  parts.push(...leaves);
+  parts.push({group:2, i:0, f:(s,v)=>{        // ленточка
+    const a=v*3.14;
+    return [.2*Math.cos(a), -2.3 - s*.18, .2*Math.sin(a)];
+  }});
+}
+
+function view(p, ry){
+  const cy=Math.cos(ry), sy=Math.sin(ry), ct=Math.cos(.55), st=Math.sin(.55);
+  const X=p[0]*cy - p[2]*sy, Z=p[0]*sy + p[2]*cy;
+  return [X, p[1]*ct - Z*st, p[1]*st + Z*ct];
+}
+
+// цвета: тень → свет
+const COL = [ [[80,55,120],[228,208,255]], [[82,48,130],[212,184,255]],
+  [[85,35,135],[192,150,250]], [[6,40,14],[105,175,65]], [[35,55,10],[150,180,60]] ];
+
+function frame(now){
+  const t=(now-start)/1000;
+  let b=Math.min(1,Math.max(0,(t-.3)/4)); b=b*b*(3-2*b);
+  const fs=Math.max(6,Math.min(9,W/58)), cw=fs*.6, ch=fs;
+  const cols=Math.ceil(W/cw), rows=Math.ceil(H/ch), cells=new Array(cols*rows);
+  const scale=Math.min(W/3.5, H/4.6), ry=Math.sin(t*.45)*.45 + turn;
+
+  for(const q of parts){
+    const ds = q.group===4 ? .01 : .045, dv = q.group===4 ? .25 : .1;
+    for(let s=.02;s<=1;s+=ds) for(let v=-1;v<=1;v+=dv){
+      const p=view(q.f(s,v,b),ry);
+      const col=Math.floor((W/2 + p[0]*scale)/cw), row=Math.floor((H*.27 - p[1]*scale)/ch);
+      if(col<0||row<0||col>=cols||row>=rows) continue;
+      const id=row*cols+col;
+      if(!cells[id] || cells[id].z<p[2]) cells[id]={z:p[2],q,s,v};
+    }
+  }
+  x.clearRect(0,0,W,H);
+  x.font=`bold ${fs}px ui-monospace,Menlo,monospace`;
+  x.textBaseline='top';
+  cells.forEach(({q,s,v,z},id)=>{
+    const P=view(q.f(s,v,b),ry), A=view(q.f(s+.02,v,b),ry), B=view(q.f(s,v+.04,b),ry);
+    const u=A.map((n,j)=>n-P[j]), w=B.map((n,j)=>n-P[j]);
+    const n=[u[1]*w[2]-u[2]*w[1], u[2]*w[0]-u[0]*w[2], u[0]*w[1]-u[1]*w[0]];
+    const diff=Math.abs((-.45*n[0]+.6*n[1]+.65*n[2])/(Math.hypot(...n)||1));
+    const depth=Math.min(1,Math.max(0,.6+z*.45));
+    const flower=q.group<3;
+    let L=(.25+.75*diff)*(.45+.55*depth);
+    if(flower) L*=(.35+.65*Math.min(1,s*1.15))*(q.i%2 ? .8 : 1);
+    const edge=flower ? s>.9 || Math.abs(v)>.91 : q.group===3 && Math.abs(v)<.08;
+    if(edge) L=Math.min(1,L+.28);
+    let [d,l]=COL[q.group];
+    let rgb=d.map((c,j)=>c+(l[j]-c)*L|0);
+    if(q.group===0 && s>.6 && Math.sin(v*17+q.i*3)>.8) rgb=[150,90,225];   // фиолетовые прожилки
+    x.fillStyle=`rgb(${rgb})`;
+    const col=id%cols, row=id/cols|0;
+    x.fillText(WORD[(col+row*3)%WORD.length], col*cw, row*ch);
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
